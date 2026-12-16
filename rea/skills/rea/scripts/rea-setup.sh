@@ -38,6 +38,8 @@ esac
 C="${REA_CONTAINER:-ubuntu}"
 IMAGE="${REA_IMAGE:-ubuntu:24.04}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -r "$HERE/rea-distro.sh" ] || die "Missing rea-distro.sh; download the setup files again."
+. "$HERE/rea-distro.sh"
 if [ "$RUNTIME" = chroot ]; then
     [ "$(id -u)" = 0 ] || die "In the Ubuntu chroot this script runs as root: sudo env ANTIGEM_RUNTIME=chroot bash $0 ${*:-help}"
     U="${ANTIGEM_USER:-${SUDO_USER:-}}"
@@ -105,12 +107,12 @@ termux_install() {
 }
 
 IN_UPDATED=""
-ubuntu_install() {
+linux_install() {
     need_container
     local update=""
     [ -z "$IN_UPDATED" ] && update="apt-get update -q && "
     # dpkg --configure -a: finishes an install that was stopped half way
-    inside "dpkg --configure -a >/dev/null 2>&1; ${update}apt-get install -y -q --no-install-recommends $KEEP $*" || die "Could not install $* in Ubuntu"
+    inside "dpkg --configure -a >/dev/null 2>&1; ${update}apt-get install -y -q --no-install-recommends $KEEP $*" || die "Could not install $* in Linux"
     IN_UPDATED=1
 }
 
@@ -140,14 +142,14 @@ step_container() {
 }
 
 step_base() {
-    say "Installing base tools in Ubuntu (curl, Python, git, unzip, file, procps)…"
-    ubuntu_install ca-certificates curl xz-utils procps file unzip python3 git
+    say "Installing base tools in Linux (curl, Python, git, unzip, file, procps)…"
+    linux_install ca-certificates curl xz-utils procps file unzip python3 git
     ok "Base tools installed"
 }
 
 step_java() {
     say "Installing OpenJDK 21 (headless) in Ubuntu…"
-    ubuntu_install openjdk-21-jdk-headless
+    linux_install openjdk-21-jdk-headless
     inside 'java -version 2>&1 | head -1'
     ok "Java installed"
 }
@@ -218,34 +220,36 @@ chmod 755 /usr/local/bin/apktool
 # Ubuntu has no rizin package (24.04 has none): the rizin project builds its own Ubuntu packages on openSUSE's build
 # service (home:RizinOrg, xUbuntu_<version>, arm64 and amd64). Adds that repository, signed with its key.
 add_rizin_repo() {
-    local ver repo
-    ver=$(. /etc/os-release 2>/dev/null && echo "$VERSION_ID")
-    repo="https://download.opensuse.org/repositories/home:/RizinOrg/xUbuntu_$ver"
-    say "Ubuntu $ver has no rizin package: adding the rizin project's own repository ($repo)…"
-    command -v curl >/dev/null 2>&1 || ubuntu_install ca-certificates curl
+    local distro ver target repo
+    distro=$(rea_os_field ID) || die "Cannot identify the Linux distribution from /etc/os-release"
+    ver=$(rea_os_field VERSION_ID) || die "Cannot identify the Linux version from /etc/os-release"
+    target=$(rea_repo_target "$distro" "$ver") || die "No Rizin repository mapping for Linux $distro $ver"
+    repo="https://download.opensuse.org/repositories/home:/RizinOrg/$target"
+    say "Adding the Rizin repository for $distro $ver ($repo)…"
+    command -v curl >/dev/null 2>&1 || linux_install ca-certificates curl
     mkdir -p /etc/apt/keyrings
     curl -fsSL --retry 3 "$repo/Release.key" -o /etc/apt/keyrings/rizin.asc.part \
-        || die "The rizin project has no packages for Ubuntu $ver ($repo)"
+        || die "No Rizin repository available for $distro $ver ($repo)"
     mv -f /etc/apt/keyrings/rizin.asc.part /etc/apt/keyrings/rizin.asc
     chmod 644 /etc/apt/keyrings/rizin.asc
     echo "deb [signed-by=/etc/apt/keyrings/rizin.asc] $repo/ /" > /etc/apt/sources.list.d/rizin.list
-    IN_UPDATED=""   # the next install reads the new repository's package list
+    IN_UPDATED=""
 }
 
 step_native() {
     if [ "$RUNTIME" = chroot ]; then
         say "Installing native code tools: objdump (binutils) and rizin…"
-        ubuntu_install binutils
+        linux_install binutils
         if ! command -v rizin >/dev/null 2>&1; then
             apt-cache show rizin >/dev/null 2>&1 || add_rizin_repo
-            ubuntu_install rizin
+            linux_install rizin
         fi
         rizin -v >/dev/null 2>&1 || die "rizin was installed but does not run"
         ok "objdump and rizin installed ($(rizin -v 2>/dev/null | head -1))"
         return 0
     fi
     say "Installing native code tools: objdump (Ubuntu binutils) and rizin (Termux)…"
-    ubuntu_install binutils
+    linux_install binutils
     termux_install rizin
     ok "objdump and rizin installed"
 }
@@ -253,7 +257,7 @@ step_native() {
 step_adb() {
     if [ "$RUNTIME" = chroot ]; then
         say "Installing adb and fastboot (Ubuntu's packages)…"
-        ubuntu_install adb fastboot
+        linux_install adb fastboot
         ok "adb and fastboot installed. Connect adb to this phone in AntiGem Settings → ADB Connect."
         return 0
     fi
@@ -265,7 +269,7 @@ step_adb() {
 step_hermes() {
     need_in /usr/bin/python3 base
     say "Installing hermes-dec (React Native Hermes bytecode decompiler) in a Python venv…"
-    ubuntu_install python3-venv
+    linux_install python3-venv
     inside "
 set -e
 [ -x $T/hermes/bin/pip ] || python3 -m venv $T/hermes
@@ -278,13 +282,13 @@ ls /usr/local/bin | grep hbc-
 
 step_debug() {
     say "Installing gdb in Ubuntu…"
-    ubuntu_install gdb
+    linux_install gdb
     ok "gdb installed"
 }
 
 step_firmware() {
     say "Installing binwalk in Ubuntu…"
-    ubuntu_install binwalk
+    linux_install binwalk
     ok "binwalk installed"
 }
 
